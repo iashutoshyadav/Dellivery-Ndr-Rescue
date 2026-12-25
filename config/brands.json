@@ -1,0 +1,19 @@
+{
+  "_default": {
+    "tone": "friendly",
+    "allowed_actions": ["reattempt", "address", "prepaid", "rto"],
+    "languages": ["en", "hi", "hinglish", "ta"],
+    "require_landmark": true,
+    "ops_contact": null
+  },
+  "Wakefit": { "tone": "formal" },
+  "Lenskart Lite": { "tone": "formal" },
+  "boAt": { "tone": "friendly" },
+  "Bewakoof": { "tone": "friendly" },
+  "The Souled Store": { "tone": "friendly" },
+  "Snitch": { "tone": "friendly" },
+  "Plum": { "tone": "friendly" },
+  "Mamaearth": { "tone": "friendly" },
+  "Sugar Cosmetics": { "tone": "friendly" },
+  "Bombay Shaving Co": { "tone": "formal" }
+}

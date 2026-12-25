@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NDR Rescue · Ops console</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div>
+    <h1>NDR Rescue · Ops console</h1>
+    <div class="sub"><span class="live off" id="live"></span><span id="liveText">connecting…</span></div>
+  </div>
+  <nav>
+    <button data-tab="conversations" class="active">Conversations</button>
+    <button data-tab="metrics">Metrics</button>
+    <button data-tab="demo">Demo &amp; ingestion</button>
+    <button data-tab="brands">Brand config</button>
+  </nav>
+</header>
+
+<main>
+  <section class="tiles" id="tiles"></section>
+
+  <!-- Conversations -->
+  <section id="tab-conversations">
+    <div class="grid">
+      <div class="panel">
+        <h2>Shipments in rescue <span class="chip" id="total">0</span></h2>
+        <div class="filters">
+          <input type="search" id="fq" placeholder="Search AWB / NDR / name">
+          <select id="fstatus">
+            <option value="">All statuses</option>
+            <option value="awaiting_reply">Awaiting reply</option>
+            <option value="awaiting_details">Collecting details</option>
+            <option value="awaiting_confirmation">Awaiting confirmation</option>
+            <option value="resolved">Resolved</option>
+            <option value="handed_to_ops">Handed to ops</option>
+            <option value="closed">Closed (abuse)</option>
+            <option value="opted_out">Opted out</option>
+            <option value="queued">Queued</option>
+          </select>
+          <select id="freason">
+            <option value="">All reasons</option>
+            <option>CUSTOMER_NOT_REACHABLE</option><option>ADDRESS_ISSUE</option><option>FUTURE_DELIVERY_REQUESTED</option><option>CUSTOMER_REFUSED</option><option>COD_NOT_READY</option>
+          </select>
+          <select id="foutcome">
+            <option value="">All outcomes</option>
+            <option value="reattempt_scheduled">Re-attempt scheduled</option><option value="address_updated">Address updated</option><option value="prepaid">Switched to prepaid</option>
+            <option value="rto">RTO confirmed</option><option value="opt_out">Opted out</option><option value="closed_abuse">Closed (abuse)</option><option value="no_reply">No reply</option><option value="write_pending">TMS write pending</option>
+          </select>
+          <select id="flang"><option value="">All languages</option><option value="en">English</option><option value="hi">Hindi</option><option value="hinglish">Hinglish</option><option value="ta">Tamil</option></select>
+          <select id="fbrand"><option value="">All brands</option></select>
+          <select id="fsource"><option value="">All sources</option><option value="poller">Poller</option><option value="webhook">Webhook</option><option value="demo">Demo</option><option value="eval">Eval tests</option></select>
+          <label style="display:flex;align-items:center;gap:4px;font-size:12px"><input type="checkbox" id="fops"> Needs ops</label>
+        </div>
+        <div class="list" id="list"></div>
+        <div class="pager"><button class="btn" id="prev">‹ Prev</button><span id="pageInfo"></span><button class="btn" id="next">Next ›</button></div>
+      </div>
+      <div class="panel detail" id="detail"><div class="empty">Select a shipment to see the conversation, timeline and actions.</div></div>
+    </div>
+  </section>
+
+  <!-- Metrics -->
+  <section id="tab-metrics" class="hidden wrap">
+    <div class="cards">
+      <div class="card"><h2>Outcomes</h2><div class="bars" id="outcomeBars"></div></div>
+      <div class="card"><h2>Rescue rate by failure reason</h2><div class="bars" id="reasonBars"></div></div>
+      <div class="card"><h2>Cost</h2><div id="costBox"></div></div>
+    </div>
+  </section>
+
+  <!-- Demo -->
+  <section id="tab-demo" class="hidden wrap">
+    <div class="cards">
+      <div class="card">
+        <h2>Simulate a failed delivery</h2>
+        <p>Creates a fresh NDR in the TMS sandbox, starts the rescue conversation and opens the customer's chat.</p>
+        <div class="form">
+          <div class="r">
+            <select id="dReason"><option>CUSTOMER_NOT_REACHABLE</option><option>ADDRESS_ISSUE</option><option>FUTURE_DELIVERY_REQUESTED</option><option>CUSTOMER_REFUSED</option><option>COD_NOT_READY</option></select>
+            <select id="dLang"><option value="en">English</option><option value="hi">Hindi</option><option value="hinglish">Hinglish</option><option value="ta">Tamil</option></select>
+          </div>
+          <input id="dName" value="Kavya Sharma" placeholder="Customer name">
+          <button class="btn primary" id="dCreate">Create NDR and open chat</button>
+          <div id="dOut" class="d"></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>TMS ingestion</h2>
+        <p>The NDR feed is polled (paginated, rate-limited, retried) and the webhook is used as a fast path. NDRs older than the 30-minute window are queued for the desk.</p>
+        <div class="form">
+          <button class="btn" id="pollNow">Poll TMS feed now</button>
+          <div class="r"><input id="qLimit" type="number" value="10" min="1" max="50"><button class="btn" id="contactQueued">Contact queued NDRs</button></div>
+          <div id="ingestOut" class="d"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Brands -->
+  <section id="tab-brands" class="hidden wrap">
+    <div class="card">
+      <h2>Per-brand configuration</h2>
+      <p>Tone, allowed actions and languages per brand. Actions a brand does not allow are handed to the ops desk instead of being written to the TMS.</p>
+      <table class="brands" id="brandTable"></table>
+    </div>
+  </section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

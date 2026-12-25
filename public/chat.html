@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Delivery chat</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Tamil", sans-serif; background: #d1d7db; height: 100vh; display: flex; justify-content: center; }
+    .phone { width: 100%; max-width: 460px; height: 100vh; display: flex; flex-direction: column; background: #efeae2; box-shadow: 0 0 20px rgba(0,0,0,.15); }
+    .top { background: #075e54; color: #fff; padding: 10px 14px; display: flex; align-items: center; gap: 10px; }
+    .avatar { width: 36px; height: 36px; border-radius: 50%; background: #25d366; display: grid; place-items: center; font-weight: 700; }
+    .top .n { font-weight: 600; }
+    .top .s { font-size: 12px; opacity: .8; }
+    #msgs { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+    .b { max-width: 82%; padding: 7px 10px 4px; border-radius: 8px; white-space: pre-wrap; word-wrap: break-word; font-size: 14.5px; line-height: 1.35; box-shadow: 0 1px 0 rgba(0,0,0,.08); }
+    .b.them { background: #fff; align-self: flex-start; border-top-left-radius: 0; }
+    .b.me { background: #d9fdd3; align-self: flex-end; border-top-right-radius: 0; }
+    .b .t { font-size: 10.5px; color: #667781; text-align: right; margin-top: 2px; }
+    .b .tag { font-size: 10.5px; color: #1d4ed8; font-weight: 600; }
+    form { display: flex; gap: 8px; padding: 8px; background: #f0f2f5; }
+    input { flex: 1; border: 0; border-radius: 20px; padding: 10px 14px; font: inherit; font-size: 15px; }
+    button { border: 0; background: #00a884; color: #fff; border-radius: 50%; width: 44px; height: 44px; font-size: 18px; cursor: pointer; }
+    .typing { font-size: 12px; color: #667781; padding: 0 14px 6px; min-height: 18px; }
+    .chips { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 8px 6px; }
+    .chips span { background: #fff; border-radius: 14px; padding: 4px 10px; font-size: 12px; cursor: pointer; color: #075e54; border: 1px solid #cfe9e3; }
+  </style>
+</head>
+<body>
+<div class="phone">
+  <div class="top"><div class="avatar" id="av">D</div><div><div class="n" id="brand">Delivery support</div><div class="s">Dellivery · official delivery updates</div></div></div>
+  <div id="msgs"></div>
+  <div class="typing" id="typing"></div>
+  <div class="chips" id="chips"></div>
+  <form id="f"><input id="t" autocomplete="off" placeholder="Message"><button aria-label="Send">➤</button></form>
+</div>
+<script>
+const id = new URLSearchParams(location.search).get('c');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let count = -1;
+async function load() {
+  if (!id) { document.getElementById('msgs').innerHTML = '<div class="b them">Missing conversation id.</div>'; return; }
+  const r = await fetch(`/api/chat/${id}`);
+  if (!r.ok) return;
+  const d = await r.json();
+  document.getElementById('brand').textContent = `${d.brand} delivery`;
+  document.getElementById('av').textContent = (d.brand || 'D')[0].toUpperCase();
+  if (d.messages.length === count) return;
+  count = d.messages.length;
+  const box = document.getElementById('msgs');
+  box.innerHTML = d.messages.map((m) => `<div class="b ${m.from === 'me' ? 'me' : 'them'}">${m.from === 'ops' ? '<div class="tag">Support team</div>' : ''}${esc(m.text)}<div class="t">${new Date(m.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</div></div>`).join('');
+  box.scrollTop = box.scrollHeight;
+}
+const samples = ['Tomorrow evening', 'Kal subah bhej do', 'हाँ, सही है', 'நாளை மாலை வாருங்கள்', 'Can I pay online?', 'I never ordered this', 'Give me a discount', 'STOP'];
+document.getElementById('chips').innerHTML = samples.map((s) => `<span>${esc(s)}</span>`).join('');
+document.querySelectorAll('#chips span').forEach((el) => el.onclick = () => { document.getElementById('t').value = el.textContent; document.getElementById('t').focus(); });
+document.getElementById('f').onsubmit = async (e) => {
+  e.preventDefault();
+  const input = document.getElementById('t');
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  document.getElementById('typing').textContent = 'typing…';
+  await fetch(`/api/chat/${id}/messages`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+  document.getElementById('typing').textContent = '';
+  load();
+};
+load();
+setInterval(load, 2500);
+</script>
+</body>
+</html>
