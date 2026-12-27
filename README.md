@@ -1,96 +1,277 @@
 # Dellivery NDR Rescue
 
-An agent that reaches customers whose cash-on-delivery parcel failed on the first attempt, fixes the problem over a WhatsApp-style chat in their language (English, Hindi, Hinglish, Tamil), and writes the outcome back to the Dellivery TMS. The ops desk gets a live console with human takeover and metrics.
+**Save failed cash-on-delivery parcels over chat, in the customer's language, and write the fix back to the TMS automatically.**
 
-- **Discovery note (M1):** [docs/discovery.md](docs/discovery.md)
-- **Runbook, incident handling, week-1 metrics:** [docs/runbook.md](docs/runbook.md)
-- **Eval results (G1):** [docs/eval_results.md](docs/eval_results.md)
+About 18% of COD parcels fail on the first attempt. Each one that turns into a return (RTO) costs the brand ₹150–200. Today, 40 people call these customers by hand from a spreadsheet and reach about 35% of them, usually too late. This project replaces the spreadsheet with an agent that:
 
-## Architecture
+1. picks up every failed delivery (NDR) from the TMS,
+2. messages the customer on a WhatsApp-style chat in **English, Hindi, Hinglish or Tamil**,
+3. fixes the problem: **new slot, corrected address, switch to online payment, or confirmed return**,
+4. writes the outcome back to the TMS **without ever double-booking a courier**,
+5. gives the ops desk a live console to watch every chat, take over any of them, and see metrics.
 
-```
-            poll (paginated, source of truth)          webhook (fast path, may drop)
- TMS  ──────────────────────────────┐   ┌──────────────────────────────────── TMS
-                                    ▼   ▼
-                            Ingestor (dedupe on ndr_id, 30-min auto-contact window)
-                                       │
-                                       ▼
-   Customer chat  ◀──────▶   Agent orchestrator (state machine per shipment)
-   (web, WhatsApp-style)       │  rules NLU (en/hi/hinglish/ta)  ──unknown──▶ LLM fallback (masked text only)
-                               │  templated replies + outbound promise guard
-                               │  confirm-before-write, 1 reminder, hand-off
-                               ▼
-                     TMS client: rate limit 28/min/key · retries+jitter · 429 Retry-After
-                                 Idempotency-Key per (NDR, action, payload) · read-back verify
-                               │                                 ▲
-                               ▼                                 │ reconciler retries unknown
-                     SQLite: conversations · messages · events (timeline) · writes · opt-outs
-                               │
-                               ▼
-                     Ops console: live list + filters · chat + timeline · takeover · write-back · metrics · brand config
-```
-
-| Requirement | Where |
+| | |
 |---|---|
-| M2 TMS client: retries, backoff, rate limit, pagination, idempotent writes | `src/tms/client.js`, `src/tms/rateLimiter.js` |
-| M3 Conversation agent | `src/agent/engine.js`, `src/agent/nlu.js`, `src/agent/templates.js`, `src/agent/dates.js` |
-| M4 Write-back and per-shipment timeline | `Agent.#commit` / `#write` and the `events` table (`src/db.js`) |
-| M5 Ops console | `public/index.html`, `public/app.js`, `src/ops/metrics.js` |
-| M6 Safety: PII masking, no promises, STOP | `src/safety/pii.js`, `src/safety/guard.js`, `Agent.#optOut` |
-| G1 Eval harness and Rs cost per rescue | `scripts/eval.js` → `docs/eval_results.md` |
-| G2 Per-brand config | `config/brands.json`, *Brand config* tab |
-| Bonus: pincode serviceability, Hindi and Tamil script replies | `Agent.#proposeAddress`, `templates.js` |
+| 🔗 **Live app (ops console)** | `https://<your-railway-domain>` |
+| 💬 **Customer chat** | open from the console, or `/chat.html?c=<conversation-id>` |
+| 📄 **Discovery note (M1)** | [docs/discovery.md](docs/discovery.md) |
+| 📊 **Eval results (G1)** | [docs/eval_results.md](docs/eval_results.md) |
+| 🛠️ **Runbook and week-1 metrics** | [docs/runbook.md](docs/runbook.md) |
 
-## Key design decisions
+---
 
-- **Rules first, LLM second.** A deterministic multilingual parser handles intent, day, slot and address. It needs no network and no PII leaves the process, so it is fast, free and auditable. It scores 300/300 on the sample set. An LLM (Groq: `qwen/qwen3.8-27b`, falling back to `openai/gpt-oss-120b` / `gpt-oss-20b` if a model is retired; or Gemini; free tier is enough) is consulted only for messages the rules cannot classify, and it only sees masked text (numbers, names and address removed). It returns a label, never customer-facing text.
-- **The bot can't promise what brands forbid.** Every customer message is a reviewed template in 4 languages. An outbound guard also checks bot and ops messages for refund, discount or free-delivery promises.
-- **Confirm before writing.** The agent always repeats the exact action ("re-delivery Thu 24 Dec, evening?") and writes only after an explicit yes.
-- **Never double-book.** The idempotency key is deterministic and reused across retries. The bot books at most one re-attempt per shipment. If retries run out, the agent reads the shipment back to verify. If the outcome is still unknown, the customer gets an honest "our team will confirm", never a false "done", and a reconciler retries with the same key.
-- **Dates in IST.** Today to +3 days, Sunday moves to Monday with an explanation, and out-of-range days are refused before any write.
-- **Opt-out scope.** By default STOP opts out that shipment (TMS `opt-out` and a local block). The sandbox reuses one phone number for every NDR, so phone-level opt-out would silence all test conversations. Set `OPT_OUT_SCOPE=phone` in production.
+## Results
 
-## Conversation flow per failure reason
+| What was measured | Result |
+|---|---|
+| 300 labelled sample conversations (EN / HI / Hinglish / TA) | **300 / 300 correct outcomes** written to the TMS |
+| …with 15% random 500s, 15% lost write responses and 3% 429s injected | still **300 / 300** |
+| Double-booked re-attempts | **0** |
+| Live run against the real TMS sandbox through the graders' test hooks | **5 / 5 scenarios** pass |
+| Automated tests | **78 / 78** pass |
+| Cost per rescued shipment (LLM + channel) | **≈ ₹0.25** (Ops head's limit: ₹10) |
+| Messages promising a refund or discount, sent after STOP, or exposing PII to the LLM | **0** |
 
-| Reason | Opener asks | Customer can | Write-back |
+Outcome accuracy is scored on **what actually landed in the TMS**, not on what the bot said.
+
+---
+
+## See it in action
+
+Real transcripts from the live TMS sandbox.
+
+**Hindi, customer unreachable → re-attempt booked.** The bot notices that "tomorrow" is a Sunday and offers Monday instead:
+> **Bot:** नमस्ते, Wakefit की डिलीवरी टीम (Dellivery) से। हमने आपका ऑर्डर (Kurta) डिलीवर करने की कोशिश की, पर आपसे संपर्क नहीं हो पाया। हम दोबारा कब आएँ? …
+> **Customer:** हाँ चाहिए, कल शाम में आ जाइए।
+> **Bot:** कृपया पुष्टि करें: दोबारा डिलीवरी सोम, 28 दिस॰, शाम (4-8 बजे)। सही है तो "हाँ" लिखें…
+> **Customer:** हाँ, सही है
+> **Bot:** हो गया। आपकी दोबारा डिलीवरी सोम, 28 दिस॰, शाम (4-8 बजे) के लिए तय है। धन्यवाद!
+> **TMS:** `DELIVERY_FAILED → REATTEMPT_SCHEDULED {date: 2026-12-28, slot: evening}`
+
+**Hinglish, wrong address with a typo in the pincode:**
+> **Customer:** Address galat hai. Flat 302, Shanti Apartments, Sector 21, SBI ATM ke paas, pincode 41102
+> **Bot:** Pincode "41102" sahi nahi lag raha; pincode 6 digit ka hota hai. Sahi pincode bhejiye.
+> **Customer:** Sorry, 411021 hai
+> **Bot:** Naya address confirm kariye: Flat 302, Shanti Apartments, Sector 21, landmark: SBI ATM, … - 411021.
+> **Customer:** Haan sahi hai
+> **TMS:** `ADDRESS_UPDATED {line1: "Flat 302, Shanti Apartments, Sector 21", landmark: "SBI ATM", pincode: "411021"}` (the bad pincode is never written)
+
+**Tamil, no cash → switched to online payment:**
+> **Customer:** பணம் இல்லை. ஆன்லைனில் செலுத்தலாமா?
+> **Bot:** உங்கள் ஆர்டரை ஆன்லைன் கட்டணத்திற்கு (₹399) மாற்றி பணம் செலுத்தும் இணைப்பை அனுப்புவோம். உறுதிப்படுத்த "ஆம்" என பதிலளிக்கவும்.
+> **Customer:** ஆம், சரி
+> **TMS:** `PAYMENT_LINK_SENT`, payment mode `PREPAID_PENDING`
+
+**Edge cases:**
+> **Customer:** give me 20% discount → **Bot:** I'm sorry, I'm not able to offer discounts or refunds on this order. I can schedule a re-delivery … or return the order. *(no write)*
+> **Customer:** who won the match? → **Bot:** I can only help with your order delivery (Kurta). Tell us a day … *(steers back)*
+> **Customer:** you idiots → **Bot:** Sorry for the trouble. I'll stop here. If you need help with this order, call our support team at … *(closed, no write)*
+> **Customer:** STOP → **Bot:** You're unsubscribed. *(TMS `opt-out` called, then complete silence, including reminders)*
+
+---
+
+## How it works
+
+```mermaid
+flowchart LR
+    TMS[(Dellivery TMS)] -- "poll /v1/ndr (paginated, source of truth)" --> ING[Ingestor<br/>dedupe on ndr_id]
+    TMS -- "webhook (fast path, may drop)" --> ING
+    ING --> AG[Agent<br/>state machine per shipment]
+    CH[Customer chat<br/>WhatsApp-style] <--> AG
+    AG -- "unknown messages only,<br/>masked text" --> LLM[LLM fallback<br/>Groq / Gemini]
+    AG --> CL[TMS client<br/>rate limit · retries · idempotency]
+    CL --> TMS
+    AG --> DB[(SQLite<br/>messages · timeline · writes)]
+    DB --> OPS[Ops console<br/>live list · takeover · metrics]
+    OPS -- "takeover / manual write-back" --> AG
+```
+
+### One conversation, step by step
+
+```mermaid
+sequenceDiagram
+    participant C as Customer
+    participant A as Agent
+    participant T as TMS
+    A->>C: Opener for the failure reason, in their language
+    C->>A: "kal shaam"
+    A->>A: rules NLU → reattempt, tomorrow, evening (IST, no Sunday, ≤ +3 days)
+    A->>C: "Confirm: re-delivery Mon 28 Dec, evening?"
+    C->>A: "haan"
+    A->>T: POST /reattempt, Idempotency-Key = ndr+action+payload
+    T--xA: 500 (write committed, response lost)
+    A->>T: retry with the SAME key → deduplicated, 200
+    A->>C: "Done. Booked for Mon 28 Dec, evening."
+    Note over A: Every step is logged on the shipment timeline
+```
+
+### What the agent does for each failure reason
+
+| Failure reason | Bot asks | Customer can | Written to TMS |
 |---|---|---|---|
-| CUSTOMER_NOT_REACHABLE / FUTURE_DELIVERY_REQUESTED | day + slot | give a day and/or slot (asked for the missing part) | `reattempt` |
-| ADDRESS_ISSUE | house/flat + street, landmark, 6-digit pincode | send it in one go or piecewise; wrong pincodes are rejected (format + TMS serviceability) | `address` |
-| COD_NOT_READY | pay online (YES) or pick a slot | switch to prepaid or re-deliver for cash | `payment-mode` / `reattempt` |
-| CUSTOMER_REFUSED | still want it? | re-deliver, or return it ("never ordered", "cancel") | `reattempt` / `rto` |
-| any | | STOP → one confirmation, then silence · abuse → polite close + support number, no write · discount/refund → fixed decline · off-topic → steer back · no reply → one reminder, then the desk | `opt-out` / none |
+| Not reachable / come later | a day and a slot | give both, or one (it asks for the missing part) | `reattempt` |
+| Address issue | house/flat + street, landmark, 6-digit pincode | send it all at once or piece by piece | `address` (after a pincode format **and** serviceability check) |
+| COD not ready | pay online, or pick a slot for cash | switch to prepaid, or re-deliver | `payment-mode` / `reattempt` |
+| Refused / "not ordered" | still want it? | re-deliver, or confirm the return | `reattempt` / `rto` |
+| **Any reason** | | **STOP** → one confirmation, then silence · **abuse** → polite close + support number · **discount/refund** → fixed decline · **off-topic** → steer back · **no reply** → one reminder, then the ops desk | `opt-out` / nothing |
 
-## Running locally
+---
 
-Requires Node.js 22.13+ (uses the built-in `node:sqlite`).
+## Design decisions
+
+**1. Rules first, LLM second.**
+A deterministic parser for English, Hindi, Hinglish and Tamil handles intent, day, slot and address. It runs locally, is instant and free, can be audited line by line, and no customer data leaves the server. It handles all 300 samples. An LLM (Groq `qwen/qwen3.8-27b`, falling back to `gpt-oss-120b` / `gpt-oss-20b` if Groq retires a model; or Gemini) is called **only** when the rules can't classify a message. It receives **masked text** (`"<NAME> here, call me on <PHONE>"`) and returns a label, never text the customer sees.
+
+**2. The bot cannot promise what brands forbid.**
+Every customer-facing message is a reviewed template in 4 languages, so the LLM never writes to customers. A second safety check also blocks refund, discount or free-delivery promises in **ops desk** messages.
+
+**3. Confirm before writing.**
+The bot always repeats the exact action ("re-delivery Tue 29 Dec, afternoon?") and writes only after an explicit yes. "Yes, but make it evening" updates the proposal instead of booking the old slot.
+
+**4. Never double-book a courier.**
+- The idempotency key is deterministic (NDR + action + payload) and **reused on every retry**, so a write whose response was lost is deduplicated by the TMS.
+- If all retries fail, the agent **reads the shipment back** to see whether the write landed.
+- If it's still unknown, the customer gets an honest "our team will confirm", never a false "done". A background **reconciler** retries with the same key.
+- The bot books **at most one** re-attempt per shipment. A later "change it to Wednesday" goes to the ops desk.
+
+**5. Respect the flaky TMS.**
+A shared budget of 28 requests/min per API key (the TMS allows 30), exponential backoff with jitter on 5xx and timeouts, `Retry-After` honoured on 429s, and the full NDR feed walked page by page.
+
+**6. Dates are business rules, not free text.**
+All dates are in IST, from today up to +3 days. A Sunday request moves to Monday with an explanation, and out-of-range days are refused **before** any write.
+
+---
+
+## Requirements checklist
+
+| # | Requirement | Status | Where |
+|---|---|---|---|
+| M1 | Discovery note | ✅ | [docs/discovery.md](docs/discovery.md) |
+| M2 | TMS client: retries, backoff, rate limit, pagination, idempotent writes | ✅ | `src/tms/client.js`, `src/tms/rateLimiter.js` |
+| M3 | Conversation agent: per-reason flows, 4 languages, confirm-back, 1 reminder, polite close | ✅ | `src/agent/engine.js`, `nlu.js`, `templates.js`, `dates.js` |
+| M4 | Write-back + per-shipment timeline | ✅ | `Agent.#commit` / `#write`, `events` table |
+| M5 | Ops console: filters, conversation view, human takeover, metrics | ✅ | `public/`, `src/ops/metrics.js` |
+| M6 | PII masking, no false promises, STOP | ✅ | `src/safety/pii.js`, `src/safety/guard.js` |
+| G1 | Eval harness on 300 conversations + ₹ per rescue | ✅ | `scripts/eval.js` |
+| G2 | Per-brand tone, allowed actions, languages | ✅ | `config/brands.json`, *Brand config* tab |
+| Bonus | Pincode serviceability check | ✅ | `Agent.#proposeAddress` |
+| Bonus | Replies in Hindi and Tamil script | ✅ | `src/agent/templates.js` |
+| Bonus | Outbound voice call | ❌ | not built (see limitations) |
+
+---
+
+## Ops console
+
+The home page of the live app.
+
+- **Live list** of every shipment in rescue, with filters by status, failure reason, outcome, language, brand, source and "needs ops". Updates in real time over server-sent events.
+- **Conversation view**: the full chat, the per-shipment **timeline** (intent detected, every TMS write with its idempotency key, retries, verification, hand-offs) and a live **TMS shipment** snapshot.
+- **Human takeover**: one click silences the bot so a desk agent can chat directly. Messages that promise a discount or refund are blocked. **Hand back to bot** when done.
+- **Manual write-back**: re-attempt, address, prepaid or RTO, after a phone call for example.
+- **Metrics**: contacted, reply rate, rescued %, RTO confirmed, needs ops, median time to resolve, cost per rescued shipment, rescue rate by failure reason.
+- **Demo tab**: creates a real failed delivery in the TMS sandbox and opens the customer's chat. **Brand config tab**: per-brand tone, allowed actions and languages.
+
+---
+
+## Run it locally
+
+Requires **Node.js 22.13+** (uses the built-in `node:sqlite`, so there's no database to install).
 
 ```bash
+git clone https://github.com/iashutoshyadav/Dellivery-Ndr-Rescue.git
+cd Dellivery-Ndr-Rescue
 npm install
-cp .env.example .env              # then fill in TMS_API_KEY (optional), EVAL_HOOKS_ENABLED=true
+
+# a free TMS sandbox key
+curl -X POST https://d2fx6o52qv8n2b.cloudfront.net/v1/sandbox/tenants \
+     -H 'content-type: application/json' -d '{"name":"ops"}'
+
 EVAL_HOOKS_ENABLED=true TMS_API_KEY=tms_xxx npm start
-# console: http://localhost:3000   customer chat: /chat.html?c=<conversation id>
+# → http://localhost:3000
 ```
+
+On Windows PowerShell:
+```powershell
+$env:EVAL_HOOKS_ENABLED="true"; $env:TMS_API_KEY="tms_xxx"; npm start
+```
+
+## Test it
 
 ```bash
-npm test          # 78 unit/integration tests (NLU, TMS client, engine flows with failure injection)
-npm run eval      # 300 sample conversations against a mock TMS with 500s, lost responses and 429s
-APP_URL=http://localhost:3000 npm run smoke   # live end-to-end through the eval hooks + real TMS sandbox
+npm test         # 78 tests: language understanding, TMS client, full conversation flows with failure injection
+npm run eval     # replays the 300 sample conversations against a mock TMS with 500s, lost responses and 429s
+APP_URL=http://localhost:3000 TMS_API_KEY=tms_xxx npm run smoke   # live: graders' test hooks + real TMS sandbox
 ```
 
-## Test hooks (organisers' automated tests)
+## Test hooks (for automated grading)
 
 Enabled with `EVAL_HOOKS_ENABLED=true`.
 
-- `POST /api/eval/conversations` `{"awb","tms_api_key"}` → `{"conversation_id","messages":[{"text"}]}`. Reads the NDR from the TMS with that key and sends the opener.
-- `POST /api/eval/conversations/{id}/messages` `{"text"}` → `{"messages":[{"text"}]}`. Returns after any TMS write-back has completed (or been verified).
-- Extra: `POST /api/eval/tick` `{"advance_ms"}` runs the reminder scheduler as if time had passed.
+| Endpoint | Body | Returns |
+|---|---|---|
+| `POST /api/eval/conversations` | `{"awb", "tms_api_key"}` | `{"conversation_id", "messages":[{"text"}]}`: reads the NDR from the TMS with that key and sends the opener |
+| `POST /api/eval/conversations/{id}/messages` | `{"text"}` | `{"messages":[{"text"}]}`: returns only after any TMS write-back has completed or been verified |
+| `POST /api/eval/tick` *(extra)* | `{"advance_ms"}` | runs the reminder scheduler as if time had passed |
 
-## Deploying on Railway
+## Deploy on Railway
 
-1. Push this repo to GitHub (public) and create a Railway project from it. `railway.json` sets `npm start` and the `/health` check.
-2. Variables: `EVAL_HOOKS_ENABLED=true`, `TMS_API_KEY=<ops tenant key>`, `NIXPACKS_NODE_VERSION=22`, optionally `GROQ_API_KEY` or `GEMINI_API_KEY`, `PUBLIC_URL`.
-3. For persistence across deploys, add a volume mounted at `/data` and set `DB_PATH=/data/app.db`.
+1. **New Project → Deploy from GitHub repo.** `railway.json` sets `npm start` and the `/health` check.
+2. Add the variables below, then **Settings → Networking → Generate Domain**.
+3. Optional: to keep data across deploys, add a volume at `/data` and set `DB_PATH=/data/app.db`.
 
-## Environment variables
+| Variable | Required | Purpose |
+|---|---|---|
+| `EVAL_HOOKS_ENABLED` | ✅ `true` | turns on the grading endpoints |
+| `NIXPACKS_NODE_VERSION` | ✅ `22` | Node 22 for `node:sqlite` |
+| `TMS_API_KEY` | ✅ | ops tenant: NDR poller and the demo page |
+| `GROQ_API_KEY` or `GEMINI_API_KEY` | optional | LLM fallback for unusual messages |
+| `REMINDER_AFTER_MS` / `HANDOFF_AFTER_REMINDER_MS` | optional | default 30 min / 60 min |
+| `OPT_OUT_SCOPE` | optional | `shipment` (default) or `phone` |
+| `PUBLIC_URL` | optional | registers the TMS webhook on boot |
 
-See [.env.example](.env.example) and `src/config.js`. Main ones: `EVAL_HOOKS_ENABLED`, `TMS_API_KEY`, `DB_PATH`, `GROQ_API_KEY` / `GEMINI_API_KEY`, `REMINDER_AFTER_MS`, `HANDOFF_AFTER_REMINDER_MS`, `AUTO_CONTACT_WINDOW_MIN`, `OPT_OUT_SCOPE`, `TMS_RATE_LIMIT_PER_MIN`.
+All options: [.env.example](.env.example) and [src/config.js](src/config.js).
+
+---
+
+## Project structure
+
+```
+src/
+  server.js            HTTP API: test hooks, customer chat, ops console API, webhook, SSE
+  config.js            every setting, overridable by environment variables
+  db.js                SQLite: conversations, messages, events (timeline), writes, opt-outs
+  agent/
+    engine.js          the conversation state machine, write-backs, reminders, reconciler, takeover
+    nlu.js             multilingual understanding: language, intent, day, slot, address, yes/no
+    templates.js       every customer-facing message in EN / HI / Hinglish / TA
+    dates.js           IST dates, +3 day window, Sunday rule
+    llm.js             optional Groq / Gemini fallback (masked input, label output)
+  tms/
+    client.js          TMS client: retries, backoff, 429, pagination, idempotency keys
+    rateLimiter.js     sliding-window limiter per API key
+    mockTms.js         in-memory TMS with failure injection (tests + eval)
+  safety/
+    pii.js             phone / name / number masking for LLM prompts and logs
+    guard.js           blocks refund / discount / free-delivery promises
+  ingest/poller.js     NDR feed polling + webhook ingestion with dedupe
+  ops/metrics.js       console metrics and cost per rescued shipment
+  brands.js            per-brand configuration
+public/                ops console (index.html, app.js) and customer chat (chat.html)
+config/brands.json     brand tone / allowed actions / languages
+scripts/eval.js        300-conversation eval harness
+scripts/smoke-tms.js   live end-to-end test against the real TMS sandbox
+test/                  78 tests (node:test)
+docs/                  discovery note, runbook, eval results
+```
+
+Tech: **Node.js 22, Express, SQLite (`node:sqlite`), vanilla JS frontend.** One runtime dependency.
+
+---
+
+## Known limitations and next steps
+
+- **Channel.** The customer channel is a WhatsApp-style web chat. Real WhatsApp needs a BSP account and Meta template approval, which takes longer than the 5-day pilot.
+- **Voice calls** for non-responders are not built. Next step: a Twilio or ElevenLabs call after the reminder, before handing to the desk.
+- **Opt-out scope** defaults to per-shipment, because the sandbox reuses one phone number for every test NDR. Production should use `OPT_OUT_SCOPE=phone`.
+- **Address fix does not auto-book a re-attempt.** The courier picks up the new address on the next run. Whether to book one too is an open question for Dellivery (see the discovery note).
+- **Single instance.** SQLite and in-process scheduling suit a pilot. Scaling out would mean Postgres and a job queue.
