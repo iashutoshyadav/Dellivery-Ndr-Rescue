@@ -14,6 +14,7 @@ About 18% of COD parcels fail on the first attempt. Each one that turns into a r
 |---|---|
 | 🔗 **Live app (ops console)** | https://dellivery-ndr-rescue-production-08d1bf3c.up.railway.app |
 | 💬 **Customer chat** | open from the console (Demo tab → *Create NDR and open chat*) |
+| 🏗️ **Architecture, data model, trade-offs** | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | 📄 **Discovery note (M1)** | [docs/discovery.md](docs/discovery.md) |
 | 📊 **Eval results (G1)** | [docs/eval_results.md](docs/eval_results.md) |
 | 🛠️ **Runbook and week-1 metrics** | [docs/runbook.md](docs/runbook.md) |
@@ -142,7 +143,7 @@ All dates are in IST, from today up to +3 days. A Sunday request moves to Monday
 
 ---
 
-## Requirements checklist
+## Feature status
 
 | # | Requirement | Status | Where |
 |---|---|---|---|
@@ -173,6 +174,21 @@ The home page of the live app.
 
 ---
 
+## Test logins
+
+**No login is needed.** The ops console and the customer chat are open, so graders can use them straight away (including in an incognito window).
+
+| What | How to access |
+|---|---|
+| Ops console | Open the live URL |
+| Customer chat | Console → **Demo & ingestion** → *Create NDR and open chat* (creates a real NDR in the TMS sandbox) |
+| Graders' test hooks | `POST /api/eval/conversations` with **your own** `tms_api_key` (see [Test hooks](#test-hooks-for-automated-grading)) |
+| TMS sandbox key for local runs | Free: `POST https://d2fx6o52qv8n2b.cloudfront.net/v1/sandbox/tenants` |
+
+In a real rollout the console would sit behind company SSO. It was left open here so the pilot can be evaluated without credentials.
+
+---
+
 ## Run it locally
 
 Requires **Node.js 22.13+** (uses the built-in `node:sqlite`, so there's no database to install).
@@ -181,6 +197,7 @@ Requires **Node.js 22.13+** (uses the built-in `node:sqlite`, so there's no data
 git clone https://github.com/iashutoshyadav/Dellivery-Ndr-Rescue.git
 cd Dellivery-Ndr-Rescue
 npm install
+cp .env.example .env    # every setting is documented in .env.example
 
 # a free TMS sandbox key
 curl -X POST https://d2fx6o52qv8n2b.cloudfront.net/v1/sandbox/tenants \
@@ -262,9 +279,31 @@ scripts/eval.js        300-conversation eval harness
 scripts/smoke-tms.js   live end-to-end test against the real TMS sandbox
 test/                  78 tests (node:test)
 docs/                  discovery note, runbook, eval results
+ARCHITECTURE.md        diagrams, data model, reliability, trade-offs
 ```
 
 Tech: **Node.js 22, Express, SQLite (`node:sqlite`), vanilla JS frontend.** One runtime dependency.
+
+---
+
+## AI usage log
+
+**AI inside the product (runtime)**
+
+| Where | Model | What it does | What it does *not* do |
+|---|---|---|---|
+| `src/agent/llm.js` | Groq `qwen/qwen3.8-27b` (fallbacks `openai/gpt-oss-120b`, `gpt-oss-20b`), or Gemini | Classifies only messages the rules can't (intent, day, slot) | Never sees phone numbers, names, addresses or house numbers (masked). Never writes customer-facing text. Never triggers a TMS write without the customer's explicit "yes" |
+
+Every LLM call is recorded on the shipment timeline (`intent_detected`, `engine: llm`, with the masked prompt) and costed per conversation (`llm_cost_inr`, shown in the console metrics). On the 300 samples the LLM was needed for **0** messages.
+
+**AI used to build the project (development)**
+
+| Phase | AI assistance | How it was checked |
+|---|---|---|
+| Discovery | Read the brief, transcript and data with an AI coding assistant (Claude Code); profiled the 2,000 NDRs and 300 conversations; probed the TMS sandbox (error codes, idempotency behaviour, Sunday and +3-day rules) | Every TMS behaviour in the docs was observed with real API calls first |
+| Code | Generated with Claude Code (Claude Opus) from my design decisions: rules-first NLU, template-only replies, confirm-before-write, deterministic idempotency keys, opt-out scope | 78 automated tests, 300-conversation eval with failure injection, live smoke test against the real TMS |
+| Bugs found by testing, then fixed | Shared sandbox phone number broke per-phone opt-out → made scope configurable; retired Groq model (404) → model fallback list; "chahiye hi nahi tha" misread as wanting delivery → new return rule | Regression tests added for each |
+| Translations | Hindi and Tamil templates drafted with AI | Reviewed in the live chat. A native-speaker review is listed as a rollout step |
 
 ---
 
