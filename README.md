@@ -12,8 +12,8 @@ About 18% of COD parcels fail on the first attempt. Each one that turns into a r
 
 | | |
 |---|---|
-| 🔗 **Live app (ops console)** | `https://<your-railway-domain>` |
-| 💬 **Customer chat** | open from the console, or `/chat.html?c=<conversation-id>` |
+| 🔗 **Live app (ops console)** | https://dellivery-ndr-rescue-production-08d1bf3c.up.railway.app |
+| 💬 **Customer chat** | open from the console (Demo tab → *Create NDR and open chat*) |
 | 📄 **Discovery note (M1)** | [docs/discovery.md](docs/discovery.md) |
 | 📊 **Eval results (G1)** | [docs/eval_results.md](docs/eval_results.md) |
 | 🛠️ **Runbook and week-1 metrics** | [docs/runbook.md](docs/runbook.md) |
