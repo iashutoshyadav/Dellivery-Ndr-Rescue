@@ -35,13 +35,14 @@ export const config = {
   llm: {
     provider: (process.env.LLM_PROVIDER || (process.env.GROQ_API_KEY ? 'groq' : process.env.GEMINI_API_KEY ? 'gemini' : 'none')).toLowerCase(),
     groqApiKey: process.env.GROQ_API_KEY || '',
-    groqModel: process.env.GROQ_MODEL || 'llama-3.1-8b-instant',
+    // Tried in order; if Groq retires a model (404) the next one is used.
+    groqModels: (process.env.GROQ_MODEL || 'qwen/qwen3.8-27b,openai/gpt-oss-120b,openai/gpt-oss-20b').split(',').map((m) => m.trim()).filter(Boolean),
     geminiApiKey: process.env.GEMINI_API_KEY || '',
     geminiModel: process.env.GEMINI_MODEL || 'gemini-2.0-flash',
-    timeoutMs: num(process.env.LLM_TIMEOUT_MS, 6000),
+    timeoutMs: num(process.env.LLM_TIMEOUT_MS, 8000),
     // Paid-tier list prices, used to report what the pilot would cost at scale.
-    usdPerMillionInput: num(process.env.LLM_USD_PER_M_INPUT, 0.05),
-    usdPerMillionOutput: num(process.env.LLM_USD_PER_M_OUTPUT, 0.08),
+    usdPerMillionInput: num(process.env.LLM_USD_PER_M_INPUT, 0.15),
+    usdPerMillionOutput: num(process.env.LLM_USD_PER_M_OUTPUT, 0.60),
   },
   usdToInr: num(process.env.USD_TO_INR, 85),
   // Channel cost per business-initiated WhatsApp conversation (utility template), INR.

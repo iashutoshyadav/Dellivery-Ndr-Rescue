@@ -70,9 +70,9 @@ const NO_PROMISE = [
 const RTO = [
   /never ordered/i, /did ?n[o']?t order/i, /did not order/i, /\bnot ordered\b/i, /\bdon'?t want\b/i, /\bdo not want\b/i,
   /no longer (want|need)/i, /\bcancel\b/i, /return (it|the|this|order)/i, /send it back/i, /take it back/i, /\breject/i,
-  /order (hi )?(nahi|nahin|nhi) kiya/i, /(nahi|nahin|nhi|nai) chahiye/i, /\bwapa?s le/i, /\bwapis\b/i, /\bcancel karo\b/i,
-  /नहीं चाहिए/, /ऑर्डर नहीं किया/, /रद्द/, /वापस ले/, /वापस भेज/, /कैंसल/,
-  /ஆர்டர் செய்யவில்லை/, /ரத்து/, /வேண்டாம்/, /திருப்பி அனுப்ப/, /திருப்பி எடு/,
+  /order (hi )?(nahi|nahin|nhi) kiya/i, /(nahi|nahin|nhi|nai) chahiye/i, /chahiye\s+(hi\s+|bhi\s+)?(nahi|nahin|nhi|nai)\b/i, /\bnahi mangaya\b/i, /\b(mangwaya|manga(ya)?) (hi )?nahi\b/i, /\bwapa?s le/i, /\bwapis\b/i, /\bcancel karo\b/i,
+  /नहीं चाहिए/, /चाहिए\s*(ही\s*)?नहीं/, /ऑर्डर नहीं किया/, /नहीं मंगाया/, /रद्द/, /वापस ले/, /वापस भेज/, /कैंसल/,
+  /ஆர்டர் செய்யவில்லை/, /ரத்து/, /வேண்டாம்/, /தேவையில்லை/, /தேவை இல்லை/, /திருப்பி அனுப்ப/, /திருப்பி எடு/,
 ];
 
 const PREPAID = [
@@ -136,10 +136,18 @@ export function parseSlot(text) {
     if (/pm/i.test(m[2])) h += 12;
     return h < 12 ? 'morning' : h < 16 ? 'afternoon' : 'evening';
   }
-  // "5 baje", "5 बजे", "after 5": assume the delivery-hours reading of the number.
-  const b = t.match(/\b(\d{1,2})\s*(?:baje|बजे|மணி)|\bafter (\d{1,2})\b/i);
+  // "after 7", "7 ke baad", "7 बजे के बाद": after-work hours read as evening.
+  const after = t.match(/\bafter (\d{1,2})\b|\b(\d{1,2})\s*(?:baje\s*)?(?:ke\s*)?(?:baad|bad)\b|(\d{1,2})\s*बजे\s*के\s*बाद|(\d{1,2})\s*மணிக்கு\s*மேல்/i);
+  if (after) {
+    const h = +(after[1] || after[2] || after[3] || after[4]);
+    if (h >= 4 && h <= 9) return 'evening';
+    if (h === 12 || (h >= 1 && h <= 3)) return 'afternoon';
+    if (h >= 10 && h <= 11) return 'morning';
+  }
+  // "5 baje", "5 बजे": assume the delivery-hours reading of the number.
+  const b = t.match(/\b(\d{1,2})\s*(?:baje|बजे|மணி)/i);
   if (b) {
-    const h = +(b[1] || b[2]);
+    const h = +b[1];
     if (h >= 7 && h <= 11) return 'morning';
     if (h === 12 || (h >= 1 && h <= 3)) return 'afternoon';
     if (h >= 4 && h <= 8) return 'evening';

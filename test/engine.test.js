@@ -161,3 +161,13 @@ test('bare "no" to the refused opener proposes a return; address given piecewise
   const a = await converse(env, 'ADDRESS_ISSUE', ['Flat 9, Lake View Apartments, Anna Nagar', 'near the water tank', '600040', 'yes']);
   assert.deepEqual(env.tms.shipments.get(a.ndr.awb).address, { line1: 'Flat 9, Lake View Apartments, Anna Nagar', landmark: 'the water tank', city: 'Mumbai', pincode: '600040' });
 });
+
+test('LLM fallback is only used for unknown messages, gets masked text, and its intent drives the flow', async () => {
+  const env = setup();
+  const seen = [];
+  env.agent.llm = async (text, ctx) => { seen.push(text); return { intent: 'rto', day: null, slot: null, usage: { tokensIn: 100, tokensOut: 20 }, maskedPrompt: 'masked' }; };
+  const r = await converse(env, 'CUSTOMER_REFUSED', ['tomorrow morning', 'hmm the thing is, my situation changed a lot', 'yes']);
+  assert.equal(seen.length, 1, 'rules handled "tomorrow morning" and "yes"; only the unknown message reached the LLM');
+  assert.equal(env.tms.shipments.get(r.ndr.awb).status, 'RTO_CONFIRMED');
+  assert.ok(env.store.getConversation(r.id).llm_cost_inr > 0);
+});

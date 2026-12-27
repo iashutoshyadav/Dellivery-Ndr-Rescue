@@ -27,7 +27,7 @@ export async function classifyWithLlm(text, { names = [], addressParts = [], fet
     if (!parsed || !INTENTS.includes(parsed.intent)) return { intent: 'unknown', usage: r.usage };
     const day = Number.isInteger(parsed.day_offset) && parsed.day_offset >= 0 && parsed.day_offset <= 3 ? { dayOffset: parsed.day_offset } : null;
     const slot = ['morning', 'afternoon', 'evening'].includes(parsed.slot) ? parsed.slot : null;
-    return { intent: parsed.intent, day, slot, usage: r.usage, maskedPrompt: masked };
+    return { intent: parsed.intent, day, slot, usage: r.usage, model: r.model, maskedPrompt: masked };
   } catch (err) {
     log('warn', 'llm fallback failed', { error: String(err?.message || err) });
     return null;
@@ -35,24 +35,32 @@ export async function classifyWithLlm(text, { names = [], addressParts = [], fet
 }
 
 async function callGroq(masked, fetchImpl) {
-  const res = await fetchImpl('https://api.groq.com/openai/v1/chat/completions', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${config.llm.groqApiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: config.llm.groqModel,
+  let lastErr;
+  for (const model of config.llm.groqModels) {
+    const body = {
+      model,
       temperature: 0,
-      max_tokens: 60,
+      max_tokens: 700, // reasoning models spend tokens thinking before the JSON
       response_format: { type: 'json_object' },
       messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: masked }],
-    }),
-    signal: AbortSignal.timeout(config.llm.timeoutMs),
-  });
-  if (!res.ok) throw new Error(`groq ${res.status}`);
-  const j = await res.json();
-  return {
-    text: j.choices?.[0]?.message?.content || '',
-    usage: { tokensIn: j.usage?.prompt_tokens || 0, tokensOut: j.usage?.completion_tokens || 0 },
-  };
+    };
+    if (model.startsWith('openai/gpt-oss')) body.reasoning_effort = 'low';
+    const res = await fetchImpl('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${config.llm.groqApiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(config.llm.timeoutMs),
+    });
+    if (res.status === 404 || res.status === 400) { lastErr = new Error(`groq ${res.status} for ${model}`); continue; }
+    if (!res.ok) throw new Error(`groq ${res.status}`);
+    const j = await res.json();
+    return {
+      text: j.choices?.[0]?.message?.content || '',
+      usage: { tokensIn: j.usage?.prompt_tokens || 0, tokensOut: j.usage?.completion_tokens || 0 },
+      model,
+    };
+  }
+  throw lastErr || new Error('no groq model available');
 }
 
 async function callGemini(masked, fetchImpl) {
@@ -63,7 +71,7 @@ async function callGemini(masked, fetchImpl) {
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: SYSTEM }] },
       contents: [{ role: 'user', parts: [{ text: masked }] }],
-      generationConfig: { temperature: 0, maxOutputTokens: 60, responseMimeType: 'application/json' },
+      generationConfig: { temperature: 0, maxOutputTokens: 700, responseMimeType: 'application/json' },
     }),
     signal: AbortSignal.timeout(config.llm.timeoutMs),
   });

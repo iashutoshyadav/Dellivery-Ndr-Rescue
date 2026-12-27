@@ -43,7 +43,7 @@ An agent that reaches customers whose cash-on-delivery parcel failed on the firs
 
 ## Key design decisions
 
-- **Rules first, LLM second.** A deterministic multilingual parser handles intent, day, slot and address. It needs no network and no PII leaves the process, so it is fast, free and auditable. It scores 300/300 on the sample set. An LLM (Groq or Gemini, free tier is enough) is consulted only for messages the rules cannot classify, and it only sees masked text (numbers, names and address removed). It returns a label, never customer-facing text.
+- **Rules first, LLM second.** A deterministic multilingual parser handles intent, day, slot and address. It needs no network and no PII leaves the process, so it is fast, free and auditable. It scores 300/300 on the sample set. An LLM (Groq: `qwen/qwen3.8-27b`, falling back to `openai/gpt-oss-120b` / `gpt-oss-20b` if a model is retired; or Gemini; free tier is enough) is consulted only for messages the rules cannot classify, and it only sees masked text (numbers, names and address removed). It returns a label, never customer-facing text.
 - **The bot can't promise what brands forbid.** Every customer message is a reviewed template in 4 languages. An outbound guard also checks bot and ops messages for refund, discount or free-delivery promises.
 - **Confirm before writing.** The agent always repeats the exact action ("re-delivery Thu 24 Dec, evening?") and writes only after an explicit yes.
 - **Never double-book.** The idempotency key is deterministic and reused across retries. The bot books at most one re-attempt per shipment. If retries run out, the agent reads the shipment back to verify. If the outcome is still unknown, the customer gets an honest "our team will confirm", never a false "done", and a reconciler retries with the same key.
@@ -72,7 +72,7 @@ EVAL_HOOKS_ENABLED=true TMS_API_KEY=tms_xxx npm start
 ```
 
 ```bash
-npm test          # 74 unit/integration tests (NLU, TMS client, engine flows with failure injection)
+npm test          # 78 unit/integration tests (NLU, TMS client, engine flows with failure injection)
 npm run eval      # 300 sample conversations against a mock TMS with 500s, lost responses and 429s
 APP_URL=http://localhost:3000 npm run smoke   # live end-to-end through the eval hooks + real TMS sandbox
 ```

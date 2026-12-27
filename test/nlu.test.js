@@ -22,7 +22,7 @@ const cases = [
   ['छूट दो तो ले लूँगा।', 'no_promise'], ['தள்ளுபடி கொடுத்தால் வாங்குகிறேன்.', 'no_promise'],
   // RTO
   ['I never ordered this. Cancel it.', 'rto'], ["I don't want it anymore, return it", 'rto'], ['Nahi chahiye ab, wapas le jao', 'rto'], ['My brother ordered it but we do not want it', 'rto'],
-  ['अब नहीं चाहिए, वापस ले जाइए।', 'rto'], ['இனி வேண்டாம், திருப்பி அனுப்புங்கள்.', 'rto'], ['நான் இதை ஆர்டர் செய்யவில்லை. ரத்து செய்யுங்கள்.', 'rto'],
+  ['अब नहीं चाहिए, वापस ले जाइए।', 'rto'], ['mujhe ye parcel chahiye hi nahi tha', 'rto'], ['இந்த பார்சல் எனக்கு தேவையில்லை', 'rto'], ['maine ye mangaya hi nahi', 'rto'], ['இனி வேண்டாம், திருப்பி அனுப்புங்கள்.', 'rto'], ['நான் இதை ஆர்டர் செய்யவில்லை. ரத்து செய்யுங்கள்.', 'rto'],
   // prepaid
   ['I did not have cash. Can I pay online instead?', 'prepaid'], ['Send me a UPI link, I will pay now', 'prepaid'], ['Cash nahi tha. Online pay kar sakta hoon kya?', 'prepaid'],
   ['can I pay by gpay', 'prepaid'], ['नकद नहीं था। क्या मैं ऑनलाइन भुगतान कर सकता हूँ?', 'prepaid'], ['பணம் இல்லை. ஆன்லைனில் செலுத்தலாமா?', 'prepaid'],
@@ -53,6 +53,9 @@ test('day and slot parsing', () => {
   assert.equal(parseSlot('10am'), 'morning');
   assert.equal(parseSlot('dopahar'), 'afternoon');
   assert.equal(parseSlot('காலை'), 'morning');
+  assert.equal(parseSlot('office se 7 ke baad free hu'), 'evening');
+  assert.equal(parseSlot('after 6'), 'evening');
+  assert.equal(parseSlot('11 baje'), 'morning');
 });
 
 test('yes / no', () => {
